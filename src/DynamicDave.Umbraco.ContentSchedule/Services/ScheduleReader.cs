@@ -81,18 +81,14 @@ public class ScheduleReader(
             .GroupBy(c => c.Key).Select(g => g.First()).ToList();
         if (candidates.Count == 0) return [];
 
-        // GetContentSchedulesByKeys only exists from Umbraco 17.3. GetContentSchedulesByIds (takes keys, returns the
-        // schedules by int id) exists in every supported version; it is obsolete from 18 and removed in 19.
-#pragma warning disable CS0618
         var schedules = candidates.Select(c => c.Key).Chunk(KeyBatchSize)
-            .SelectMany(contentService.GetContentSchedulesByIds)
+            .SelectMany(contentService.GetContentSchedulesByKeys)
             .ToDictionary(kv => kv.Key, kv => kv.Value);
-#pragma warning restore CS0618
 
         var documents = new List<ScheduledDocument>();
         foreach (var content in candidates)
         {
-            if (!schedules.TryGetValue(content.Id, out var entries)) continue;
+            if (!schedules.TryGetValue(content.Key, out var entries)) continue;
             documents.Add(new ScheduledDocument(content.Key, content.Path, entries.Select(entry => new ScheduledEntry(
                 Name: (entry.Culture is { Length: > 0 } ? content.GetCultureName(entry.Culture) : null) ?? content.Name ?? string.Empty,
                 Action: entry.Action == ContentScheduleAction.Release ? "publish" : "unpublish",

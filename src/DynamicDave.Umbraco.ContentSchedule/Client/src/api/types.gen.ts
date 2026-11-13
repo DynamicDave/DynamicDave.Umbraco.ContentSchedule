@@ -4,20 +4,20 @@ export type ClientOptions = {
     baseUrl: 'https://localhost:44411' | (string & {});
 };
 
-export type ScheduleItemModel = {
-    key: string;
-    name: string;
-    action: string;
-    culture?: string | null;
-    scheduledAt: string;
-    status: string;
-};
-
 export type ScheduleCountsModel = {
     today: number;
     next7Days: number;
     next30Days: number;
     overdue: number;
+};
+
+export type ScheduleItemModel = {
+    key: string;
+    name: string;
+    action: string;
+    culture?: null | string;
+    scheduledAt: string;
+    status: string;
 };
 
 export type ScheduleItemsResponse = {
