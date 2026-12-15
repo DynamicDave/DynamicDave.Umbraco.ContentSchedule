@@ -10,8 +10,7 @@ namespace DynamicDave.Umbraco.ContentSchedule.Services;
 
 public class ScheduleReader(
     IContentService contentService,
-    IEntityService entityService,
-    IUserService userService,
+    IContentPermissionService contentPermissionService,
     AppCaches appCaches)
 {
     internal const string SnapshotCacheKey = "DynamicDave.ContentSchedule.Snapshot";
@@ -26,9 +25,9 @@ public class ScheduleReader(
     /// Returns the schedule entries in <paramref name="range"/> plus the number of entries in every range,
     /// so the dashboard can show counts on all filters from a single request.
     /// </summary>
-    public ScheduleItemsResponse Read(ScheduleRange range, IUser? user, DateTime nowUtc, TimeZoneInfo timeZone)
+    public async Task<ScheduleItemsResponse> ReadAsync(ScheduleRange range, IUser? user, DateTime nowUtc, TimeZoneInfo timeZone)
     {
-        var all = ReadAll(user, nowUtc);
+        var all = await ReadAllAsync(user, nowUtc);
         return new ScheduleItemsResponse
         {
             Items = all.Where(i => ScheduleFilter.IsInRange(i.ScheduledAt, nowUtc, range, timeZone)).ToList(),
@@ -36,24 +35,23 @@ public class ScheduleReader(
         };
     }
 
-    private List<ScheduleItemModel> ReadAll(IUser? user, DateTime nowUtc)
+    private async Task<List<ScheduleItemModel>> ReadAllAsync(IUser? user, DateTime nowUtc)
     {
         if (user is null) return [];
 
         var snapshot = GetSnapshot();
         if (snapshot.Count == 0) return [];
 
-        // HasContentRootAccess is not publicly available in 17.7; root access is signalled by start node -1.
-        var calculated = user.CalculateContentStartNodeIds(entityService, appCaches);
-        var startNodes = StartNodeAccess.Resolve(calculated?.Contains(-1) == true, calculated);
-        var inStartNodes = snapshot.Where(d => StartNodeAccess.CanSee(d.Path, startNodes)).ToList();
-        if (inStartNodes.Count == 0) return [];
+        // Same rule as the content tree: only documents within the user's start nodes that the user's groups may
+        // browse, with granular permissions inherited down the path.
+        var visible = await contentPermissionService.FilterAuthorizedAccessAsync(
+            user,
+            snapshot.Select(d => d.Key),
+            new HashSet<string> { ActionBrowse.ActionLetter });
+        if (visible.Count == 0) return [];
 
-        // Same rule as the content tree: only documents the user's groups may browse, with granular permissions
-        // inherited down the path. IContentPermissionService.FilterAuthorizedAccessAsync does this in one query but
-        // only exists from Umbraco 17.3, so the per-path lookup keeps Umbraco 17.0 supported.
-        return inStartNodes
-            .Where(d => userService.GetPermissionsForPath(user, d.Path).GetAllPermissions().Contains(ActionBrowse.ActionLetter))
+        return snapshot
+            .Where(d => visible.Contains(d.Key))
             .SelectMany(d => d.Entries.Select(e => new ScheduleItemModel
             {
                 Key = d.Key,
@@ -89,7 +87,7 @@ public class ScheduleReader(
         foreach (var content in candidates)
         {
             if (!schedules.TryGetValue(content.Key, out var entries)) continue;
-            documents.Add(new ScheduledDocument(content.Key, content.Path, entries.Select(entry => new ScheduledEntry(
+            documents.Add(new ScheduledDocument(content.Key, entries.Select(entry => new ScheduledEntry(
                 Name: (entry.Culture is { Length: > 0 } ? content.GetCultureName(entry.Culture) : null) ?? content.Name ?? string.Empty,
                 Action: entry.Action == ContentScheduleAction.Release ? "publish" : "unpublish",
                 Culture: string.IsNullOrEmpty(entry.Culture) || entry.Culture == "*" ? null : entry.Culture,
@@ -99,7 +97,7 @@ public class ScheduleReader(
         return documents;
     }
 
-    private sealed record ScheduledDocument(Guid Key, string Path, IReadOnlyList<ScheduledEntry> Entries);
+    private sealed record ScheduledDocument(Guid Key, IReadOnlyList<ScheduledEntry> Entries);
 
     private sealed record ScheduledEntry(string Name, string Action, string? Culture, DateTime ScheduledAtUtc);
 }
