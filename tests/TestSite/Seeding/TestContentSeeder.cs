@@ -45,7 +45,7 @@ public class TestContentSeeder(
         var diensten = Create("Diensten", "Services", home, type, publish: true);
         var dienstenSub = Create("Diensten sub", "Services sub", diensten, type, publish: true);
         Schedule(dienstenSub, "nl-NL", release: null, expire: DateTime.UtcNow.AddDays(5));
-        await EnsureRestrictedEditorAsync(diensten);
+        await RunInCleanFlowAsync(() => EnsureRestrictedEditorAsync(diensten));
 
         var now = DateTime.UtcNow;
         Schedule(Create("Black Friday", "Black Friday", home, type, publish: false), "nl-NL", release: now.AddDays(20), expire: null);
@@ -54,6 +54,19 @@ public class TestContentSeeder(
         var overdue = Create("Verlopen actie", "Expired promo", home, type, publish: false);
         Schedule(overdue, "nl-NL", release: now.AddDays(1), expire: null);
         MakeScheduleOverdue(overdue.Id);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> without this flow's ambient-scope state. On Umbraco 19 the scopes the seeder
+    /// already used leave an empty ambient-scope stack in this flow, and UserService.CreateAsync then waits on its
+    /// own SQLite write lock ('database is locked' after 30 s) outside an HTTP request. A fresh flow avoids that.
+    /// </summary>
+    private static Task RunInCleanFlowAsync(Func<Task> action)
+    {
+        using (ExecutionContext.SuppressFlow())
+        {
+            return Task.Run(action);
+        }
     }
 
     /// <summary>Local test editor restricted to the Diensten branch (start node), to verify start-node filtering.</summary>
